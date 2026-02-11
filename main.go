@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -45,6 +46,17 @@ func loadConfig() (Config, error) {
 	return cfg, nil
 }
 
+func isTextBytes(data []byte) bool {
+	head := data
+	if len(head) > 1024 {
+		head = head[:1024]
+	}
+	if bytes.ContainsRune(head, 0) {
+		return false
+	}
+	return utf8.Valid(head)
+}
+
 func isTextFile(path string) (bool, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -57,19 +69,15 @@ func isTextFile(path string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	buf = buf[:n]
+	return isTextBytes(buf[:n]), nil
+}
 
-	// check for null bytes (common indicator of binary)
-	if bytes.ContainsRune(buf, 0) {
-		return false, nil
+func isPipe() bool {
+	fi, err := os.Stdin.Stat()
+	if err != nil {
+		return false
 	}
-
-	// check if valid UTF-8
-	if !utf8.Valid(buf) {
-		return false, nil
-	}
-
-	return true, nil
+	return fi.Mode()&os.ModeCharDevice == 0
 }
 
 func buildMarkdown(title string, date time.Time, tags []string, body string) string {
@@ -112,6 +120,7 @@ func genConf() {
 
 func usage() {
 	fmt.Fprintf(os.Stderr, `Usage: obsd [options] <file>
+       command | obsd
 
 Save a text file to Obsidian vault with frontmatter.
 
@@ -121,41 +130,72 @@ Options:
 
 Config: %s
 
-The output file is named YYYYMMDD_HHmmss.md based on the file's
-modification timestamp, with YAML frontmatter (title, date, tags).
+The output file is named YYYYMMDD_HHmmss.md based on the source file's
+modification timestamp (or current time for stdin), with YAML frontmatter
+(title, date, tags).
 `, configPath())
 }
 
 func run() error {
-	if len(os.Args) < 2 {
-		usage()
-		return nil
+	// parse flags
+	for _, arg := range os.Args[1:] {
+		switch arg {
+		case "-h", "-help", "--help":
+			usage()
+			return nil
+		case "-genconf":
+			genConf()
+			return nil
+		}
 	}
 
-	switch os.Args[1] {
-	case "-h", "-help", "--help":
-		usage()
-		return nil
-	case "-genconf":
-		genConf()
-		return nil
-	}
+	var (
+		content []byte
+		title   string
+		modTime time.Time
+	)
 
-	srcPath := os.Args[1]
+	// determine source: file arg or stdin
+	args := os.Args[1:]
+	if len(args) == 0 {
+		if !isPipe() {
+			usage()
+			return nil
+		}
+		// read from stdin
+		data, err := io.ReadAll(os.Stdin)
+		if err != nil {
+			return fmt.Errorf("cannot read stdin: %w", err)
+		}
+		if !isTextBytes(data) {
+			return fmt.Errorf("stdin contains binary data")
+		}
+		content = data
+		title = "stdin"
+		modTime = time.Now()
+	} else {
+		srcPath := args[0]
 
-	// check file exists
-	info, err := os.Stat(srcPath)
-	if err != nil {
-		return fmt.Errorf("cannot stat %s: %w", srcPath, err)
-	}
+		info, err := os.Stat(srcPath)
+		if err != nil {
+			return fmt.Errorf("cannot stat %s: %w", srcPath, err)
+		}
 
-	// check if text
-	isText, err := isTextFile(srcPath)
-	if err != nil {
-		return fmt.Errorf("cannot read %s: %w", srcPath, err)
-	}
-	if !isText {
-		return fmt.Errorf("%s is not a text file", srcPath)
+		isText, err := isTextFile(srcPath)
+		if err != nil {
+			return fmt.Errorf("cannot read %s: %w", srcPath, err)
+		}
+		if !isText {
+			return fmt.Errorf("%s is not a text file", srcPath)
+		}
+
+		data, err := os.ReadFile(srcPath)
+		if err != nil {
+			return fmt.Errorf("cannot read %s: %w", srcPath, err)
+		}
+		content = data
+		title = filepath.Base(srcPath)
+		modTime = info.ModTime()
 	}
 
 	// load config
@@ -164,17 +204,7 @@ func run() error {
 		return err
 	}
 
-	// read file content
-	content, err := os.ReadFile(srcPath)
-	if err != nil {
-		return fmt.Errorf("cannot read %s: %w", srcPath, err)
-	}
-
-	// file timestamp
-	modTime := info.ModTime()
-
 	// build output
-	title := filepath.Base(srcPath)
 	md := buildMarkdown(title, modTime, cfg.Tags, string(content))
 
 	// output filename from timestamp
