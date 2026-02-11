@@ -250,16 +250,29 @@ func run() error {
 		body += fence
 	}
 	tags := expandTags(cfg.Tags, time.Now())
-	md := buildMarkdown(title, modTime, tags, body)
-
-	// output filename from timestamp
-	outName := modTime.Format("20060102_150405") + ".md"
-	outPath := filepath.Join(cfg.VaultDir, outName)
 
 	// ensure vault dir exists
 	if err := os.MkdirAll(cfg.VaultDir, 0755); err != nil {
 		return fmt.Errorf("cannot create vault directory: %w", err)
 	}
+
+	// find available filename, bump timestamp by 1s on collision
+	ts := modTime
+	var outPath string
+	for i := 0; i < 10; i++ {
+		outName := ts.Format("20060102_150405") + ".md"
+		outPath = filepath.Join(cfg.VaultDir, outName)
+		if _, err := os.Stat(outPath); os.IsNotExist(err) {
+			break
+		}
+		if i == 9 {
+			return fmt.Errorf("cannot find available filename (tried %s ~ %s)",
+				modTime.Format("20060102_150405"), ts.Format("20060102_150405"))
+		}
+		ts = ts.Add(time.Second)
+	}
+
+	md := buildMarkdown(title, ts, tags, body)
 
 	if err := os.WriteFile(outPath, []byte(md), 0644); err != nil {
 		return fmt.Errorf("cannot write %s: %w", outPath, err)
