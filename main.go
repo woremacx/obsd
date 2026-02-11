@@ -103,6 +103,14 @@ func buildMarkdown(title string, date time.Time, tags []string, body string) str
 	return sb.String()
 }
 
+func expandTags(tags []string, t time.Time) []string {
+	out := make([]string, len(tags))
+	for i, tag := range tags {
+		out[i] = strings.ReplaceAll(tag, "%TODAY%", t.Format("2006-01-02"))
+	}
+	return out
+}
+
 func configPath() string {
 	home, _ := os.UserHomeDir()
 	return filepath.Join(home, ".config", "obsd.json")
@@ -111,7 +119,7 @@ func configPath() string {
 func genConf() {
 	example := Config{
 		VaultDir: "~/Documents/Obsidian/Vault",
-		Tags:     []string{"imported"},
+		Tags:     []string{"imported", "daily/%TODAY%"},
 	}
 	data, _ := json.MarshalIndent(example, "", "  ")
 	fmt.Printf("# config file: %s\n", configPath())
@@ -205,7 +213,8 @@ func run() error {
 	}
 
 	// build output
-	md := buildMarkdown(title, modTime, cfg.Tags, string(content))
+	tags := expandTags(cfg.Tags, time.Now())
+	md := buildMarkdown(title, modTime, tags, string(content))
 
 	// output filename from timestamp
 	outName := modTime.Format("20060102_150405") + ".md"
