@@ -110,12 +110,33 @@ func genConf() {
 	fmt.Println(string(data))
 }
 
+func usage() {
+	fmt.Fprintf(os.Stderr, `Usage: obsd [options] <file>
+
+Save a text file to Obsidian vault with frontmatter.
+
+Options:
+  -genconf    Print example config JSON and config file path
+  -h          Show this help
+
+Config: %s
+
+The output file is named YYYYMMDD_HHmmss.md based on the file's
+modification timestamp, with YAML frontmatter (title, date, tags).
+`, configPath())
+}
+
 func run() error {
 	if len(os.Args) < 2 {
-		return fmt.Errorf("usage: obsd [-genconf] <file>")
+		usage()
+		return nil
 	}
 
-	if os.Args[1] == "-genconf" {
+	switch os.Args[1] {
+	case "-h", "-help", "--help":
+		usage()
+		return nil
+	case "-genconf":
 		genConf()
 		return nil
 	}
