@@ -103,6 +103,26 @@ func buildMarkdown(title string, date time.Time, tags []string, body string) str
 	return sb.String()
 }
 
+func codeFence(s string) string {
+	max := 0
+	cur := 0
+	for _, c := range s {
+		if c == '`' {
+			cur++
+			if cur > max {
+				max = cur
+			}
+		} else {
+			cur = 0
+		}
+	}
+	n := max + 1
+	if n < 3 {
+		n = 3
+	}
+	return strings.Repeat("`", n)
+}
+
 func expandTags(tags []string, t time.Time) []string {
 	out := make([]string, len(tags))
 	for i, tag := range tags {
@@ -134,6 +154,7 @@ Save a text file to Obsidian vault with frontmatter.
 
 Options:
   -genconf    Print example config JSON and config file path
+  -pre        Wrap content in a fenced code block
   -h          Show this help
 
 Config: %s
@@ -146,6 +167,8 @@ modification timestamp (or current time for stdin), with YAML frontmatter
 
 func run() error {
 	// parse flags
+	var pre bool
+	var fileArgs []string
 	for _, arg := range os.Args[1:] {
 		switch arg {
 		case "-h", "-help", "--help":
@@ -154,6 +177,10 @@ func run() error {
 		case "-genconf":
 			genConf()
 			return nil
+		case "-pre":
+			pre = true
+		default:
+			fileArgs = append(fileArgs, arg)
 		}
 	}
 
@@ -164,7 +191,7 @@ func run() error {
 	)
 
 	// determine source: file arg or stdin
-	args := os.Args[1:]
+	args := fileArgs
 	if len(args) == 0 {
 		if !isPipe() {
 			usage()
@@ -213,8 +240,17 @@ func run() error {
 	}
 
 	// build output
+	body := string(content)
+	if pre {
+		fence := codeFence(body)
+		body = fence + "\n" + body
+		if !strings.HasSuffix(body, "\n") {
+			body += "\n"
+		}
+		body += fence
+	}
 	tags := expandTags(cfg.Tags, time.Now())
-	md := buildMarkdown(title, modTime, tags, string(content))
+	md := buildMarkdown(title, modTime, tags, body)
 
 	// output filename from timestamp
 	outName := modTime.Format("20060102_150405") + ".md"
